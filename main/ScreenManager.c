@@ -4,14 +4,15 @@
 #include "esp_system.h"
 #include "esp_log.h"
 
-// #include "freertos/FreeRTOS.h"
-// #include "freertos/task.h"
+#include "freertos/FreeRTOS.h"
+#include "freertos/task.h"
 #include "rom/ets_sys.h"
 
 #include "assert.h"
 
 #include "ScreenManager.h"
 
+#if (defined(USE_OLED_SCREEN) && (USE_OLED_SCREEN==1))
 #include "ssd1306.h"
 #include "ssd1306_draw.h"
 #include "ssd1306_font.h"
@@ -35,7 +36,7 @@
 #define PROGRESS_BAX_MAX_VALUE 6000
 
 
-#define TASK_DELAY (200*1000)
+#define TASK_DELAY_MS (200)
 
 /***************** LOCAL TYPES *****************/
 
@@ -51,8 +52,16 @@ static void vidClearLocalizedText(struct SSD1306_Device* DisplayHandle, TextAnch
 /***************** LOCAL VAR *****************/
 
 static const char *TAG = "[ScreenMgr]";
+#else
+#define PROGRESS_BAX_MAX_WIDTH 90
+#define PROGRESS_BAX_MAX_HEIGHT 15
+#define PROGRESS_BAX_MAX_VALUE 6000
+#define TASK_DELAY_MS (200)
+static const char *TAG = "[ScreenMgr]";
+#endif
 
 /***************** GLOBAL FUNCTIONS *****************/
+#if (defined(USE_OLED_SCREEN) && (USE_OLED_SCREEN==1))
 void ScreenMgr_vidInit(void)
 {
   vidInitLocalVar();
@@ -180,8 +189,17 @@ void ScreenMgr_vidPrintHPHC(bool bIsHp)
   SSD1306_FontDrawAnchoredString( &I2CDisplay, TextAnchor_SouthWest, pStringToSend, SSD_COLOR_WHITE );
   SSD1306_Update( &I2CDisplay );
 }
+#else
+void ScreenMgr_vidInit(void) {}
+void ScreenMgr_vidTest(void) {}
+void ScreenMgr_vidPrintNumber(int number) {}
+void ScreenMgr_vidPrintNetworkStatus(bool bNetworkStatus) {}
+void ScreenMgr_vidPrintNetworkIP(char *ipAddr) {}
+void ScreenMgr_vidPrintHPHC(bool bIsHp) {}
+#endif
 
 /***************** LOCAL FUNCTIONS *****************/
+#if (defined(USE_OLED_SCREEN) && (USE_OLED_SCREEN==1))
 static void vidInitLocalVar(void)
 {
 
@@ -236,7 +254,9 @@ static bool DefaultBusInit( void ) {
 
     return true;
 }
+#endif
 
+#if (defined(USE_OLED_SCREEN) && (USE_OLED_SCREEN==1))
 static void SetupDemo( struct SSD1306_Device* DisplayHandle, const struct SSD1306_FontDef* Font ) {
     SSD1306_Clear( DisplayHandle, SSD_COLOR_BLACK );
     SSD1306_SetFont( DisplayHandle, Font );
@@ -255,27 +275,28 @@ static void vidTestScreen(struct SSD1306_Device* DisplayHandle)
   i++;
   ESP_LOGI(TAG, "#### vidTestScreen() ####");
 
-  ets_delay_us(TASK_DELAY);
+  vTaskDelay(pdMS_TO_TICKS(TASK_DELAY_MS));
   ScreenMgr_vidPrintNetworkIP("255.255.255.255");
-  ets_delay_us(TASK_DELAY);
+  vTaskDelay(pdMS_TO_TICKS(TASK_DELAY_MS));
   ScreenMgr_vidPrintHPHC(false);
-  ets_delay_us(TASK_DELAY);
+  vTaskDelay(pdMS_TO_TICKS(TASK_DELAY_MS));
   ScreenMgr_vidPrintHPHC(true);
-  ets_delay_us(TASK_DELAY);
+  vTaskDelay(pdMS_TO_TICKS(TASK_DELAY_MS));
   ScreenMgr_vidPrintNetworkStatus(false);
-  ets_delay_us(TASK_DELAY);
+  vTaskDelay(pdMS_TO_TICKS(TASK_DELAY_MS));
   ScreenMgr_vidPrintNetworkStatus(true);
-  ets_delay_us(TASK_DELAY);
+  vTaskDelay(pdMS_TO_TICKS(TASK_DELAY_MS));
   ScreenMgr_vidPrintNumber(-1);
-  ets_delay_us(TASK_DELAY);
+  vTaskDelay(pdMS_TO_TICKS(TASK_DELAY_MS));
   ScreenMgr_vidPrintNumber(0);
-  ets_delay_us(TASK_DELAY);
+  vTaskDelay(pdMS_TO_TICKS(TASK_DELAY_MS));
   ScreenMgr_vidPrintNumber(PROGRESS_BAX_MAX_VALUE/4);
-  ets_delay_us(TASK_DELAY);
+  vTaskDelay(pdMS_TO_TICKS(TASK_DELAY_MS));
   ScreenMgr_vidPrintNumber(PROGRESS_BAX_MAX_VALUE/2);
-  ets_delay_us(TASK_DELAY);
+  vTaskDelay(pdMS_TO_TICKS(TASK_DELAY_MS));
   ScreenMgr_vidPrintNumber(PROGRESS_BAX_MAX_VALUE);
-  ets_delay_us(TASK_DELAY);
+  vTaskDelay(pdMS_TO_TICKS(TASK_DELAY_MS));
 
   SSD1306_Clear( DisplayHandle, SSD_COLOR_BLACK );
 }
+#endif

@@ -3,6 +3,7 @@
 #include <string.h>
 #include "esp_system.h"
 #include "esp_log.h"
+#include "esp_timer.h"
 
 #include "driver/uart.h"
 #include "driver/gpio.h"
@@ -156,8 +157,6 @@ static void vidParseUartInfo(char *acInputData, tsrtTicInfo_t *pstrOutputTicInfo
 {
   assert(acInputData!=NULL);
   assert(pstrOutputTicInfo!=NULL);
-
-  int iVal;
 
   // ESP_LOGI(TAG, "vidParseUartInfo()");
 

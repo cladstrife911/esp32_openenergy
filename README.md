@@ -42,6 +42,16 @@ while the application is running: the ESP32 reboots in configuration mode.
 The access point name/password, the reset GPIO and the default MQTT server can be
 changed in `main/WifiProvisioning.c` / `main/WifiProvisioning.h`.
 
+![Configuration page](docs/config_page_preview.png)
+
+### OLED screen
+
+With `USE_OLED_SCREEN` set to 1 in `main/MainApplication_cfg.h`, the 128x32 screen
+shows the history of the last hour (1 bar = 45 s average), the current apparent
+power (VA), the max / min of the hour, HP/HC and a small WiFi logo:
+
+![OLED screen simulation](docs/oled_simulation.png)
+
 ### Build and Flash
 
 Build the project and flash it to the board, then run monitor tool to view serial output:

@@ -1,6 +1,7 @@
 
 
 #include <string.h>
+#include <stdio.h>
 #include "esp_system.h"
 #include "esp_log.h"
 
@@ -42,15 +43,21 @@ static int qos_test = 0;
 static tenuMqttConnectionState LOC_enuMqttConnState;
 
 /***************** GLOBAL FUNCTIONS *****************/
-void MqttSub_vidInit(void)
+void MqttSub_vidInit(const char *pcServer)
 {
+  /* the uri is copied by esp_mqtt_client_init(), a local buffer is fine */
+  char acUri[80];
+
   ESP_LOGI(TAG, "## MqttSub_vidInit");
   vidInitLocalVar();
+
+  snprintf(acUri, sizeof(acUri), "mqtt://%s", pcServer);
+  ESP_LOGI(TAG, "MQTT broker: %s", acUri);
 
   esp_mqtt_client_config_t mqtt_cfg = {
       .broker = {
           .address = {
-              .uri = "mqtt://192.168.1.2",
+              .uri = acUri,
           },
       },
       .credentials = {

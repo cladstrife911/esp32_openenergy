@@ -17,8 +17,9 @@ typedef struct
   tenuMqttSub_ErrorType error;
 }tstrMqttSub_TicTopicsValue;
 
-/*init MqttSub module (doesn't connect to MQTT broker) */
-extern void MqttSub_vidInit(void);
+/*init MqttSub module (doesn't connect to MQTT broker)
+  pcServer: broker IP address or host name, optionally followed by ":port" */
+extern void MqttSub_vidInit(const char *pcServer);
 /*push data to MQTT broker for test purpose*/
 extern void MqttSub_vidTest(int IntputVal);
 /*Notify the MqttSub module that network is ready for connection*/

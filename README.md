@@ -16,7 +16,31 @@ idf.py menuconfig
 ```
 
 * Set serial port under Serial Flasher Options.
-* Set WiFi SSID and WiFi Password and Maximum retry under Example Configuration Options.
+
+### WiFi and MQTT configuration (first boot)
+
+WiFi credentials and the MQTT server are no longer hard-coded: they are entered
+from a web page served by the ESP32 and stored in NVS.
+
+1. On first boot (nothing stored), the ESP32 creates its own WiFi network
+   `OpenEnergy-XXXXXX` (open, `XXXXXX` = end of the MAC address, also shown in the logs).
+2. Connect a phone or computer to it. The configuration page should open
+   automatically (captive portal), otherwise browse to http://192.168.4.1
+3. Choose the WiFi network (detected networks are proposed), enter its password
+   and the MQTT server IP (`192.168.1.2` by default, `host:port` is accepted),
+   then click *Save and reboot*.
+4. The ESP32 reboots and connects to the selected network and MQTT broker.
+
+If the stored network cannot be reached (10 failed attempts), the configuration
+network is started again so the settings can be corrected. Without action it
+reboots after 5 minutes to retry the stored network (e.g. after a router outage).
+
+To erase the stored configuration, hold the BOOT button (GPIO0) for 5 seconds
+while the application is running: the ESP32 reboots in configuration mode.
+(Do not hold it during reset/power on: the ESP32 would enter download mode.)
+
+The access point name/password, the reset GPIO and the default MQTT server can be
+changed in `main/WifiProvisioning.c` / `main/WifiProvisioning.h`.
 
 ### Build and Flash
 

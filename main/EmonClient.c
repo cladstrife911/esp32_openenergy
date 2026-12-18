@@ -79,9 +79,9 @@ static void vidPostTest(char* au8ValueToSend)
     esp_http_client_set_post_field(LOC_HttpClient, post_data, strlen(post_data));
     err = esp_http_client_perform(LOC_HttpClient);
     if (err == ESP_OK) {
-        ESP_LOGI(TAG, "HTTP POST Status = %d, content_length = %d",
+        ESP_LOGI(TAG, "HTTP POST Status = %d, content_length = %lld",
                 esp_http_client_get_status_code(LOC_HttpClient),
-                esp_http_client_get_content_length(LOC_HttpClient));
+                (long long)esp_http_client_get_content_length(LOC_HttpClient));
     } else {
         ESP_LOGE(TAG, "HTTP POST request failed: %s", esp_err_to_name(err));
     }

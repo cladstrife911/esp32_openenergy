@@ -41,8 +41,8 @@
 #define DISPLAY_HEIGHT      (32)
 #define DISPLAY_RESET_PIN   (-1)
 
-/* Time covered by the graph and by the max / min values, in seconds (400 minimum:
- * a slot must not be shorter than the 5 s between two measurements) */
+/* Time covered by the graph and by the max / min values, in seconds (800 minimum:
+ * a slot must not be shorter than the 10 s between two measurements) */
 #define HISTORY_DURATION_S  (6 * 3600)
 /* One slot = one graph column (4 min 30 s for 6 hours) */
 #define HISTORY_NB_SLOTS    (80)

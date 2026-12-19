@@ -13,6 +13,7 @@
 
 #include "freertos/FreeRTOS.h"
 #include "freertos/task.h"
+#include "freertos/semphr.h"
 #include "esp_system.h"
 #include "esp_wifi.h"
 #include "esp_event.h"
@@ -55,8 +56,17 @@
 
 #define PROV_MAX_SCAN_RESULTS (20)
 #define PROV_MAX_POST_LEN     (512)
+/* Delay before a rescan, so that the "Scanning" page reaches the browser first */
+#define PROV_RESCAN_DELAY_MS  (500)
 
 #define PROV_DNS_PORT         (53)
+
+/****************** local types *****************/
+typedef struct
+{
+  char acSsid[WIFIPROV_SSID_MAX_LEN];
+  int8_t s8Rssi;
+}tstrScanEntry;
 
 /****************** local variables *****************/
 static const char *TAG = "[WifiProv]";
@@ -64,6 +74,12 @@ static const char *TAG = "[WifiProv]";
 static httpd_handle_t LOC_hHttpServer = NULL;
 static bool LOC_bPortalRunning = false;
 static esp_timer_handle_t LOC_hRebootTimer = NULL;
+
+/* Last scan results, shared between the scan task and the HTTP server */
+static SemaphoreHandle_t LOC_hScanMutex = NULL;
+static TaskHandle_t LOC_hScanTask = NULL;
+static tstrScanEntry LOC_astrScan[PROV_MAX_SCAN_RESULTS];
+static int LOC_s32ScanCount = 0;
 
 /****************** HTML *****************/
 static const char LOC_sHtmlHead[] =
@@ -91,9 +107,11 @@ static void vidHtmlEscape(const char *pcIn, char *pcOut, size_t u32OutLen);
 static void vidUrlDecode(char *pcStr);
 static bool bGetFormField(const char *pcBody, const char *pcKey, char *pcOut, size_t u32OutLen);
 static esp_err_t enuRootGetHandler(httpd_req_t *req);
+static esp_err_t enuRescanGetHandler(httpd_req_t *req);
 static esp_err_t enuSavePostHandler(httpd_req_t *req);
 static esp_err_t enuNotFoundHandler(httpd_req_t *req, httpd_err_code_t err);
 static void vidDnsServerTask(void *pvParameters);
+static void vidScanTask(void *pvParameters);
 static void vidResetButtonTask(void *pvParameters);
 static bool bIsValidMqttServer(const char *pcServer);
 
@@ -228,6 +246,14 @@ void WifiProv_vidStartPortal(unsigned int u32TimeoutSec)
   ESP_LOGW(TAG, "  -> open http://192.168.4.1");
   ScreenMgr_vidPrintSetupInfo((const char *)strApCfg.ap.ssid);
 
+  /* First scan right now, before a client has time to connect */
+  LOC_hScanMutex = xSemaphoreCreateMutex();
+  configASSERT(LOC_hScanMutex != NULL);
+  if (xTaskCreate(vidScanTask, "prov_scan", 4096, NULL, 4, &LOC_hScanTask) != pdPASS) {
+    ESP_LOGE(TAG, "Unable to start the scan task");
+    LOC_hScanTask = NULL;
+  }
+
   /* HTTP server */
   httpd_config_t strHttpCfg = HTTPD_DEFAULT_CONFIG();
   strHttpCfg.stack_size = 8192;
@@ -236,10 +262,14 @@ void WifiProv_vidStartPortal(unsigned int u32TimeoutSec)
     static const httpd_uri_t strRootUri = {
       .uri = "/", .method = HTTP_GET, .handler = enuRootGetHandler, .user_ctx = NULL
     };
+    static const httpd_uri_t strRescanUri = {
+      .uri = "/rescan", .method = HTTP_GET, .handler = enuRescanGetHandler, .user_ctx = NULL
+    };
     static const httpd_uri_t strSaveUri = {
       .uri = "/save", .method = HTTP_POST, .handler = enuSavePostHandler, .user_ctx = NULL
     };
     httpd_register_uri_handler(LOC_hHttpServer, &strRootUri);
+    httpd_register_uri_handler(LOC_hHttpServer, &strRescanUri);
     httpd_register_uri_handler(LOC_hHttpServer, &strSaveUri);
     /* Any other URL (captive portal detection...) is redirected to the form */
     httpd_register_err_handler(LOC_hHttpServer, HTTPD_404_NOT_FOUND, enuNotFoundHandler);
@@ -445,32 +475,27 @@ static esp_err_t enuRootGetHandler(httpd_req_t *req)
     "<label for='s'>WiFi network (SSID)</label>"
     "<input id='s' name='ssid' list='nets' maxlength='32' required autocomplete='off' value=\"");
   vidHtmlEscape(strCfg.acSsid, acEsc, sizeof(acEsc));
-  httpd_resp_sendstr_chunk(req, acEsc);
+  /* No SSID on first boot: an empty chunk would mark the end of the HTTP
+   * response and the browser would ignore the rest of the page */
+  if (acEsc[0] != '\0') {
+    httpd_resp_sendstr_chunk(req, acEsc);
+  }
   httpd_resp_sendstr_chunk(req, "\"><datalist id='nets'>");
 
-  /* Scan surrounding networks to help the user */
-  wifi_scan_config_t strScanCfg = {0};
-  if (esp_wifi_scan_start(&strScanCfg, true) == ESP_OK) {
-    uint16_t u16Num = PROV_MAX_SCAN_RESULTS;
-    wifi_ap_record_t *pstrRecords = calloc(PROV_MAX_SCAN_RESULTS, sizeof(wifi_ap_record_t));
-    if (pstrRecords != NULL) {
-      if (esp_wifi_scan_get_ap_records(&u16Num, pstrRecords) == ESP_OK) {
-        for (int i = 0; i < u16Num; i++) {
-          if (pstrRecords[i].ssid[0] == '\0') {
-            continue;
-          }
-          vidHtmlEscape((const char *)pstrRecords[i].ssid, acEsc, sizeof(acEsc));
-          snprintf(acLine, sizeof(acLine), "<option value=\"%s\">%d dBm</option>",
-                   acEsc, pstrRecords[i].rssi);
-          httpd_resp_sendstr_chunk(req, acLine);
-        }
-      }
-      free(pstrRecords);
-    } else {
-      esp_wifi_clear_ap_list();
-    }
-  } else {
-    ESP_LOGW(TAG, "WiFi scan failed");
+  /* Networks found by vidScanTask(). Never scan from here: the radio leaves the
+   * AP channel during a scan, which cuts the client off in the middle of the page */
+  xSemaphoreTake(LOC_hScanMutex, portMAX_DELAY);
+  int s32Count = LOC_s32ScanCount;
+  xSemaphoreGive(LOC_hScanMutex);
+  for (int i = 0; i < s32Count; i++) {
+    tstrScanEntry strEntry;
+    xSemaphoreTake(LOC_hScanMutex, portMAX_DELAY);
+    strEntry = LOC_astrScan[i];
+    xSemaphoreGive(LOC_hScanMutex);
+    vidHtmlEscape(strEntry.acSsid, acEsc, sizeof(acEsc));
+    snprintf(acLine, sizeof(acLine), "<option value=\"%s\">%d dBm</option>",
+             acEsc, strEntry.s8Rssi);
+    httpd_resp_sendstr_chunk(req, acLine);
   }
 
   httpd_resp_sendstr_chunk(req,
@@ -489,9 +514,69 @@ static esp_err_t enuRootGetHandler(httpd_req_t *req)
     "<button type='submit'>Save and reboot</button>"
     "</form>"
     "<p><small>Click in the SSID field to pick a detected network. "
-    "<a href='/'>Rescan</a></small></p>");
+    "<a href='/rescan'>Rescan</a></small></p>");
   httpd_resp_sendstr_chunk(req, LOC_sHtmlTail);
-  return httpd_resp_sendstr_chunk(req, NULL);
+  esp_err_t err = httpd_resp_sendstr_chunk(req, NULL);
+  ESP_LOGI(TAG, "Setup page sent (%d networks): %s", s32Count, esp_err_to_name(err));
+  return err;
+}
+
+/* Answer first, then let the scan task work: the browser reloads the form by
+ * itself once the scan is over */
+static esp_err_t enuRescanGetHandler(httpd_req_t *req)
+{
+  httpd_resp_set_type(req, "text/html");
+  httpd_resp_set_hdr(req, "Cache-Control", "no-store");
+  httpd_resp_set_hdr(req, "Refresh", "6;url=/");
+  httpd_resp_sendstr_chunk(req, LOC_sHtmlHead);
+  httpd_resp_sendstr_chunk(req, "<h1>Scanning...</h1><p>The form will be back in a few seconds. "
+                                "If not, check that you are still connected to the setup network, "
+                                "then <a href='/'>go back to the form</a>.</p>");
+  httpd_resp_sendstr_chunk(req, LOC_sHtmlTail);
+  esp_err_t err = httpd_resp_sendstr_chunk(req, NULL);
+  if (LOC_hScanTask != NULL) {
+    xTaskNotifyGive(LOC_hScanTask);
+  }
+  return err;
+}
+
+/* Scan the surrounding networks once at startup, then on request */
+static void vidScanTask(void *pvParameters)
+{
+  for (;;) {
+    wifi_scan_config_t strScanCfg = {0};
+    esp_err_t err = esp_wifi_scan_start(&strScanCfg, true);
+    if (err == ESP_OK) {
+      uint16_t u16Num = PROV_MAX_SCAN_RESULTS;
+      wifi_ap_record_t *pstrRecords = calloc(PROV_MAX_SCAN_RESULTS, sizeof(wifi_ap_record_t));
+      if (pstrRecords == NULL) {
+        esp_wifi_clear_ap_list();
+      } else {
+        if (esp_wifi_scan_get_ap_records(&u16Num, pstrRecords) == ESP_OK) {
+          int s32Count = 0;
+          xSemaphoreTake(LOC_hScanMutex, portMAX_DELAY);
+          for (int i = 0; i < u16Num; i++) {
+            if (pstrRecords[i].ssid[0] == '\0') {
+              continue; /* hidden network */
+            }
+            strlcpy(LOC_astrScan[s32Count].acSsid, (const char *)pstrRecords[i].ssid,
+                    sizeof(LOC_astrScan[s32Count].acSsid));
+            LOC_astrScan[s32Count].s8Rssi = pstrRecords[i].rssi;
+            s32Count++;
+          }
+          LOC_s32ScanCount = s32Count;
+          xSemaphoreGive(LOC_hScanMutex);
+          ESP_LOGI(TAG, "WiFi scan done: %d networks", s32Count);
+        }
+        free(pstrRecords);
+      }
+    } else {
+      ESP_LOGW(TAG, "WiFi scan failed: %s", esp_err_to_name(err));
+    }
+
+    ulTaskNotifyTake(pdTRUE, portMAX_DELAY);
+    vTaskDelay(pdMS_TO_TICKS(PROV_RESCAN_DELAY_MS));
+  }
 }
 
 static esp_err_t enuSavePostHandler(httpd_req_t *req)

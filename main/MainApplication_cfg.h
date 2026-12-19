@@ -9,7 +9,7 @@
 #define USE_MQTT_CLIENT (1)
 #endif
 #ifndef USE_OLED_SCREEN
-#define USE_OLED_SCREEN (0)
+#define USE_OLED_SCREEN (1)
 #endif
 
 #endif

@@ -23,6 +23,7 @@
 #include "EmonClient.h"
 #include "MqttSub.h"
 #include "ScreenManager.h"
+#include "WifiProvisioning.h"
 
 #include "MainApplication_cfg.h"
 
@@ -30,26 +31,13 @@
 #include "lwip/sys.h"
 
 /****************** local macros and constants *****************/
-/* The examples use WiFi configuration that you can set via project configuration menu
+/* Number of connection retries before falling back to the configuration portal */
+#define WIFI_MAXIMUM_RETRY  (10)
 
-   If you'd rather not, just change the below entries to strings with
-   the config you want - ie #define EXAMPLE_WIFI_SSID "mywifissid"
-*/
-#ifndef CONFIG_ESP_WIFI_SSID
-#define EXAMPLE_ESP_WIFI_SSID      "mywifi"
-#else
-#define EXAMPLE_ESP_WIFI_SSID      CONFIG_ESP_WIFI_SSID
-#endif
-#ifndef CONFIG_ESP_WIFI_PASSWORD
-#define EXAMPLE_ESP_WIFI_PASS      "mypassword"
-#else
-#define EXAMPLE_ESP_WIFI_PASS      CONFIG_ESP_WIFI_PASSWORD
-#endif
-#ifndef CONFIG_ESP_MAXIMUM_RETRY
-#define EXAMPLE_ESP_MAXIMUM_RETRY  5
-#else
-#define EXAMPLE_ESP_MAXIMUM_RETRY  CONFIG_ESP_MAXIMUM_RETRY
-#endif
+/* When the stored network cannot be reached, the configuration portal is started.
+ * Without user action, the ESP32 reboots after this delay to retry the stored
+ * network (e.g. after a router power outage). */
+#define WIFI_PORTAL_FALLBACK_TIMEOUT_SEC (5*60)
 
 /*1s timeout*/
 #define MICROSEC_TO_SEC (1000000)
@@ -92,24 +80,33 @@ static esp_timer_handle_t periodic_timer;
 
 static char LOC_sIpAddr[16]="255.255.255.255";
 
+static tstrWifiProv_Config LOC_strConfig;
+
 /****************** local functions definitions *****************/
 
 static void event_handler(void* arg, esp_event_base_t event_base,
                                 int32_t event_id, void* event_data)
 {
 
+    if (WifiProv_bIsPortalRunning()) {
+        /* STA interface is only used for scanning while the portal is running */
+        return;
+    }
+
     if (event_base == WIFI_EVENT && event_id == WIFI_EVENT_STA_START) {
         esp_wifi_connect();
     } else if (event_base == WIFI_EVENT && event_id == WIFI_EVENT_STA_DISCONNECTED) {
         LOC_enuConnState = enuDisconnected;
         ScreenMgr_vidPrintNetworkStatus(false);
-        if (s_retry_num < EXAMPLE_ESP_MAXIMUM_RETRY) {
+        xEventGroupClearBits(s_wifi_event_group, WIFI_CONNECTED_BIT);
+        if (s_retry_num < WIFI_MAXIMUM_RETRY) {
             esp_wifi_connect();
-            xEventGroupClearBits(s_wifi_event_group, WIFI_CONNECTED_BIT);
             s_retry_num++;
-            ESP_LOGI(TAG, "retry to connect to the AP");
+            ESP_LOGI(TAG, "retry to connect to the AP (%d/%d)", s_retry_num, WIFI_MAXIMUM_RETRY);
+        } else {
+            ESP_LOGW(TAG, "connect to the AP fail, starting configuration portal");
+            WifiProv_vidStartPortal(WIFI_PORTAL_FALLBACK_TIMEOUT_SEC);
         }
-        ESP_LOGI(TAG,"connect to the AP fail");
     } else if (event_base == WIFI_EVENT && event_id == WIFI_EVENT_STA_CONNECTED){
       LOC_enuConnState = enuConnected;
       ScreenMgr_vidPrintNetworkStatus(true);
@@ -125,7 +122,7 @@ static void event_handler(void* arg, esp_event_base_t event_base,
     }
 }
 
-void wifi_init_sta(void)
+static void wifi_init(void)
 {
     s_wifi_event_group = xEventGroupCreate();
 
@@ -133,27 +130,30 @@ void wifi_init_sta(void)
     ESP_ERROR_CHECK(esp_netif_init());
     ESP_ERROR_CHECK(esp_event_loop_create_default());
     esp_netif_create_default_wifi_sta();
+    /* AP interface used by the configuration portal */
+    esp_netif_create_default_wifi_ap();
 
     wifi_init_config_t cfg = WIFI_INIT_CONFIG_DEFAULT();
     ESP_ERROR_CHECK(esp_wifi_init(&cfg));
 
     ESP_ERROR_CHECK(esp_event_handler_register(WIFI_EVENT, ESP_EVENT_ANY_ID, &event_handler, NULL));
     ESP_ERROR_CHECK(esp_event_handler_register(IP_EVENT, IP_EVENT_STA_GOT_IP, &event_handler, NULL));
+}
 
-    wifi_config_t wifi_config = {
-        .sta = {
-            .ssid = EXAMPLE_ESP_WIFI_SSID,
-            .password = EXAMPLE_ESP_WIFI_PASS
-        },
-    };
+static void wifi_start_sta(const tstrWifiProv_Config *pstrCfg)
+{
+    wifi_config_t wifi_config = {0};
+
+    strlcpy((char *)wifi_config.sta.ssid, pstrCfg->acSsid, sizeof(wifi_config.sta.ssid));
+    strlcpy((char *)wifi_config.sta.password, pstrCfg->acPass, sizeof(wifi_config.sta.password));
+
     ESP_ERROR_CHECK(esp_wifi_set_mode(WIFI_MODE_STA) );
-    ESP_ERROR_CHECK(esp_wifi_set_config(ESP_IF_WIFI_STA, &wifi_config) );
+    ESP_ERROR_CHECK(esp_wifi_set_config(WIFI_IF_STA, &wifi_config) );
     ESP_ERROR_CHECK(esp_wifi_start() );
     ESP_ERROR_CHECK(esp_wifi_set_max_tx_power(MAX_TX_POWER) );
 
-    ESP_LOGI(TAG, "wifi_init_sta finished.");
-    ESP_LOGI(TAG, "connect to ap SSID:%s password:%s",
-             EXAMPLE_ESP_WIFI_SSID, EXAMPLE_ESP_WIFI_PASS);
+    ESP_LOGI(TAG, "wifi_start_sta finished.");
+    ESP_LOGI(TAG, "connect to ap SSID:%s", pstrCfg->acSsid);
 }
 
 void app_main(void)
@@ -168,22 +168,34 @@ void app_main(void)
   }
   ESP_ERROR_CHECK(ret);
 
-  ESP_LOGI(TAG, "Free memory: %d bytes", esp_get_free_heap_size());
+  ESP_LOGI(TAG, "Free memory: %lu bytes", (unsigned long)esp_get_free_heap_size());
 
   #if (defined(USE_OLED_SCREEN)&& (USE_OLED_SCREEN==1))
   ScreenMgr_vidInit();
   #endif
 
-  ESP_LOGI(TAG, "ESP_WIFI_MODE_STA");
-  wifi_init_sta();
+  /* Hold the BOOT button 5s to erase the WiFi configuration */
+  WifiProv_vidStartResetButtonMonitor();
+  bool bConfigured = WifiProv_bLoadConfig(&LOC_strConfig);
 
   TicH_vidInit();
   #if (defined(USE_EMON_CMS)&& (USE_EMON_CMS==1))
   EmonClient_vidInit();
   #endif
   #if (defined(USE_MQTT_CLIENT)&& (USE_MQTT_CLIENT==1))
-  MqttSub_vidInit();
+  /* Must be done before WiFi starts: MqttSub_vidReadyToConnect() is called on GOT_IP */
+  MqttSub_vidInit(LOC_strConfig.acMqttServer);
   #endif
+
+  wifi_init();
+  if (bConfigured) {
+    ESP_LOGI(TAG, "ESP_WIFI_MODE_STA");
+    wifi_start_sta(&LOC_strConfig);
+  } else {
+    /* First boot: no WiFi configured, start the configuration portal */
+    ESP_LOGW(TAG, "No WiFi configuration found");
+    WifiProv_vidStartPortal(0);
+  }
 
   vTaskDelay(1);
 
@@ -251,11 +263,12 @@ static void periodic_timer_callback(void* arg)
 #if (defined(USE_OLED_SCREEN)&& (USE_OLED_SCREEN==1))
   // ScreenMgr_vidTest();
   if(strTicInfo.bUpdatedVal){
-    ScreenMgr_vidPrintNumber(strTicTopic.PAPP);
+    ScreenMgr_vidPrintNumber(strTicInfo.PAPP);
   }else{
     ScreenMgr_vidPrintNumber(-1);
   }
-  if(0 == strTicTopic.PTEC){
+  /* use TIC values directly: strTicTopic is only filled when MQTT is connected */
+  if(0 == (int)strTicInfo.PTEC){
     /*0 is HP*/
     ScreenMgr_vidPrintHPHC(true);
   }else{

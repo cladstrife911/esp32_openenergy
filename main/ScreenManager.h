@@ -10,7 +10,7 @@ extern void ScreenMgr_vidPrintNetworkStatus(bool bNetworkStatus);
 /* IP address, displayed during 10 seconds */
 extern void ScreenMgr_vidPrintNetworkIP(char *ipAddr);
 extern void ScreenMgr_vidPrintHPHC(bool bIsHp);
-/* Current apparent power (VA), -1 when no TIC data. Also feeds the 1 hour
+/* Current apparent power (VA), -1 when no TIC data. Also feeds the 6 hour
  * history graph and the min/max values. */
 extern void ScreenMgr_vidPrintNumber(int number);
 /* Configuration portal running: display the access point to connect to */

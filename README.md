@@ -47,8 +47,10 @@ changed in `main/WifiProvisioning.c` / `main/WifiProvisioning.h`.
 ### OLED screen
 
 With `USE_OLED_SCREEN` set to 1 in `main/MainApplication_cfg.h`, the 128x32 screen
-shows the history of the last hour (1 bar = 45 s average), the current apparent
-power (VA), the max / min of the hour, HP/HC and a small WiFi logo:
+shows the history of the last 6 hours (1 bar = 4 min 30 s average, fixed scale from
+0 to 8 kVA), the current apparent power (VA), the max / min of these 6 hours, HP/HC
+and a small WiFi logo. The time span and the scale are set by `HISTORY_DURATION_S`
+and `GRAPH_FULL_SCALE` in `main/ScreenManager.c`. The history is lost on restart.
 
 ![OLED screen simulation](docs/oled_simulation.png)
 

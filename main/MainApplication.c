@@ -39,9 +39,9 @@
  * network (e.g. after a router power outage). */
 #define WIFI_PORTAL_FALLBACK_TIMEOUT_SEC (5*60)
 
-/*1s timeout*/
 #define MICROSEC_TO_SEC (1000000)
-#define u64TIMER_TIMEOUT_SECONDS (5*MICROSEC_TO_SEC)
+/* Period of the meter reading, MQTT publication and screen update */
+#define u64TIMER_TIMEOUT_SECONDS (10*MICROSEC_TO_SEC)
 
 //+20dBm
 #define MAX_TX_POWER (82)

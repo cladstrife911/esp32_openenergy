@@ -4,10 +4,10 @@
  * Main screen layout (128x32):
  *
  *   +------------------------------------------------+
- *   | history of the last hour       :         4380  |  <- current value (VA)
+ *   | history of last 6 hours        :         4380  |  <- current value (VA)
  *   | (80 bars, 1 bar = average      :                |
- *   |  of 45 s, newest on the right) : HC     ^5120  |  <- tariff, hour max
- *   |                                : (wifi) v 310  |  <- wifi logo, hour min
+ *   |  of 270 s, newest on the right): HC     ^5120  |  <- tariff, max of the 6 hours
+ *   |                                : (wifi) v 310  |  <- wifi logo, min of the 6 hours
  *   +------------------------------------------------+
  *
  * The whole screen is redrawn on every update (state kept in this module).
@@ -41,16 +41,19 @@
 #define DISPLAY_HEIGHT      (32)
 #define DISPLAY_RESET_PIN   (-1)
 
-/* History: last hour, one slot (= one graph column) every 45 s */
+/* Time covered by the graph and by the max / min values, in seconds (800 minimum:
+ * a slot must not be shorter than the 10 s between two measurements) */
+#define HISTORY_DURATION_S  (6 * 3600)
+/* One slot = one graph column (4 min 30 s for 6 hours) */
 #define HISTORY_NB_SLOTS    (80)
-#define HISTORY_SLOT_US     ((3600LL * 1000000LL) / HISTORY_NB_SLOTS)
+#define HISTORY_SLOT_US     ((HISTORY_DURATION_S * 1000000LL) / HISTORY_NB_SLOTS)
 
 /* Graph area (left part of the screen) */
 #define GRAPH_X             (0)
 #define GRAPH_WIDTH         (HISTORY_NB_SLOTS)
 #define GRAPH_HEIGHT        (DISPLAY_HEIGHT)
-/* Minimum full scale of the graph (VA), avoids amplifying tiny variations */
-#define GRAPH_MIN_SCALE     (200)
+/* Fixed full scale of the graph (VA), higher values are drawn at full height */
+#define GRAPH_FULL_SCALE    (8000)
 #define SEPARATOR_X         (GRAPH_X + GRAPH_WIDTH + 1)
 
 /* Right panel */
@@ -291,7 +294,6 @@ static void vidDrawMainScreen(void)
   bool bHasHistory = bHistoryGetMinMax(&s32Min, &s32Max);
 
   /* ---- History graph: 1 column per slot, newest on the right ---- */
-  int s32Scale = (bHasHistory && (s32Max > GRAPH_MIN_SCALE)) ? s32Max : GRAPH_MIN_SCALE;
   int64_t s64Now = esp_timer_get_time() / HISTORY_SLOT_US;
 
   for (int i = 0; i < GRAPH_WIDTH; i++) {
@@ -304,7 +306,7 @@ static void vidDrawMainScreen(void)
       continue; /* no data for this slot */
     }
     int s32Avg = pstrSlot->s32Sum / pstrSlot->u16Count;
-    int s32Height = (s32Avg * (GRAPH_HEIGHT - 1)) / s32Scale + 1;
+    int s32Height = (s32Avg * (GRAPH_HEIGHT - 1)) / GRAPH_FULL_SCALE + 1;
     if (s32Height > GRAPH_HEIGHT) {
       s32Height = GRAPH_HEIGHT;
     }
@@ -331,7 +333,7 @@ static void vidDrawMainScreen(void)
   vidDrawSmallString(PANEL_X, PANEL_ROW_MAX_Y, LOC_bIsHp ? "HP" : "HC");
   vidDrawWifiIcon(PANEL_X, PANEL_ROW_MIN_Y + 1, LOC_bWifiOk);
 
-  /* max / min of the last hour, right aligned */
+  /* max / min of the history, right aligned */
   if (bHasHistory) {
     snprintf(acText, sizeof(acText), GLYPH_ARROW_UP "%d", s32Max);
   } else {
@@ -424,7 +426,7 @@ static void vidHistoryAdd(int s32Value)
   tstrHistorySlot *pstrSlot = &LOC_astrHistory[s64Slot % HISTORY_NB_SLOTS];
 
   if (pstrSlot->s64Slot != s64Slot) {
-    /* slot reused: drop the data from one hour ago */
+    /* slot reused: drop its expired data */
     pstrSlot->s64Slot = s64Slot;
     pstrSlot->s32Min = s32Value;
     pstrSlot->s32Max = s32Value;
@@ -437,7 +439,7 @@ static void vidHistoryAdd(int s32Value)
   pstrSlot->u16Count++;
 }
 
-/* Min / max of all the samples received during the last hour */
+/* Min / max of all the samples received during the last HISTORY_DURATION_S */
 static bool bHistoryGetMinMax(int *ps32Min, int *ps32Max)
 {
   int64_t s64Now = esp_timer_get_time() / HISTORY_SLOT_US;
